@@ -82,11 +82,13 @@ export class AuthService {
   ) {}
 
   private cookieOptions() {
-    const isProd = process.env.NODE_ENV === 'production';
+    const useSecureCookie =
+      process.env.NODE_ENV === 'production' &&
+      (process.env.APP_BASE_URL ?? '').startsWith('https://');
     return {
       httpOnly: true,
       sameSite: 'lax' as const,
-      secure: isProd,
+      secure: useSecureCookie,
       path: '/',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     };
