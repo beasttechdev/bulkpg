@@ -1,0 +1,17 @@
+{
+  "name": "@payorch/worker",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@payorch/contracts": "workspace:*",
+    "@payorch/db": "workspace:*",
+    "bullmq": "5.45.2",
+    "ioredis": "5.6.0"
+  }
+}

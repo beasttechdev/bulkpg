@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.next/
+out/
+coverage/
+.env
+.env.local
+.env.*.local
+*.log
+*.zip
+reference/
+required files /
+required files/
+.embedded-pg-data/
+.DS_Store

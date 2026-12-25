@@ -1,0 +1,713 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Environment {
+  SANDBOX
+  LIVE
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  DEVELOPER
+  FINANCE
+  VIEWER
+}
+
+enum SessionScope {
+  MERCHANT
+  PLATFORM_ADMIN
+}
+
+enum VerificationTokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  GRACE
+  EXPIRED
+  SUSPENDED
+  CANCELED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+}
+
+enum ProviderConnectionStatus {
+  PENDING_VERIFICATION
+  DRAFT
+  AWAITING_AUTHORIZATION
+  VERIFYING
+  ACTIVE
+  ACTION_REQUIRED
+  DISCONNECTED
+  SUSPENDED
+  DISABLED
+  ERROR
+}
+
+enum OrderInternalStatus {
+  CREATED
+  CHECKOUT_READY
+  PENDING
+  VERIFIED_SUCCESS
+  VERIFIED_FAILURE
+  EXPIRED
+  CANCELED
+  REVIEW_REQUIRED
+}
+
+enum LegacyTxnStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum ReconciliationStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id                   String     @id @default(cuid())
+  email                String     @unique
+  fullName             String
+  passwordHash         String
+  emailVerifiedAt      DateTime?
+  mfaEnabled           Boolean    @default(false)
+  mfaSecretEnc         String?
+  isPlatformSuperAdmin Boolean    @default(false)
+  status               UserStatus @default(ACTIVE)
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  memberships        Membership[]
+  sessions           AuthSession[]
+  verificationTokens VerificationToken[]
+  createdApiKeys     ApiKey[]            @relation("ApiKeyCreator")
+  sentInvitations    Invitation[]        @relation("InvitationSender")
+  auditEvents        AuditEvent[]        @relation("AuditActor")
+
+  @@index([status])
+}
+
+model Organization {
+  id                     String    @id @default(cuid())
+  name                   String
+  slug                   String    @unique
+  brandName              String
+  allowedRedirectDomains String[]  @default([])
+  liveApproved           Boolean   @default(false)
+  status                 OrgStatus @default(ACTIVE)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  deletedAt              DateTime?
+
+  memberships          Membership[]
+  invitations          Invitation[]
+  sessions             AuthSession[]
+  subscriptions        Subscription[]
+  usageCounters        UsageCounter[]
+  invoices             BillingInvoice[]
+  providerConnections  ProviderConnection[]
+  routingPolicies      RoutingPolicy[]
+  routingDecisions     RoutingDecision[]
+  secretVaultEntries   SecretVaultEntry[]
+  apiKeys              ApiKey[]
+  webhookEndpoints     WebhookEndpoint[]
+  paymentOrders        PaymentOrder[]
+  providerAttempts     ProviderAttempt[]
+  paymentEvents        PaymentEvent[]
+  stateTransitions     OrderStateTransition[]
+  observations         TransactionObservation[]
+  reconciliationIssues ReconciliationIssue[]
+  reconciliationNotes  ReconciliationNote[]
+  outboxEvents         OutboxEvent[]
+  webhookDeliveries    WebhookDeliveryAttempt[]
+  auditEvents          AuditEvent[]
+
+  @@index([status])
+}
+
+model Membership {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrgRole
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id              String    @id @default(cuid())
+  organizationId  String
+  email           String
+  role            OrgRole
+  tokenHash       String    @unique
+  invitedByUserId String
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("InvitationSender", fields: [invitedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, email])
+}
+
+model AuthSession {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String?
+  scope          SessionScope
+  tokenHash      String       @unique
+  mfaVerified    Boolean      @default(false)
+  ipAddress      String?
+  userAgent      String?
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, scope])
+  @@index([expiresAt])
+}
+
+model VerificationToken {
+  id        String                @id @default(cuid())
+  userId    String
+  type      VerificationTokenType
+  tokenHash String                @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model Plan {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  description        String   @default("")
+  pricePaise         BigInt   @default(0)
+  intervalDays       Int      @default(30)
+  monthlyOrderLimit  Int      @default(1000)
+  rateLimitPerMinute Int      @default(60)
+  liveAccessEnabled  Boolean  @default(false)
+  featuresJson       Json     @default("{}")
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  organizationId     String
+  planId             String
+  status             SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  graceEndsAt        DateTime?
+  canceledAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         Plan             @relation(fields: [planId], references: [id], onDelete: Restrict)
+  invoices     BillingInvoice[]
+
+  @@index([organizationId, status])
+}
+
+model UsageCounter {
+  id             String      @id @default(cuid())
+  organizationId String
+  environment    Environment
+  periodKey      String
+  orderCount     Int         @default(0)
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, environment, periodKey])
+}
+
+model BillingInvoice {
+  id             String        @id @default(cuid())
+  organizationId String
+  subscriptionId String
+  invoiceNumber  String        @unique
+  amountPaise    BigInt
+  currency       String        @default("INR")
+  status         InvoiceStatus @default(ISSUED)
+  issuedAt       DateTime      @default(now())
+  dueAt          DateTime
+  paidAt         DateTime?
+  createdAt      DateTime      @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, issuedAt])
+}
+
+model ProviderCatalog {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  displayName       String
+  description       String   @default("")
+  integrationType   String   @default("MOCK")
+  operationalStatus String   @default("AVAILABLE")
+  prerequisitesJson Json     @default("[]")
+  docsUrl           String?
+  isGloballyEnabled Boolean  @default(false)
+  supportsSandbox   Boolean  @default(true)
+  supportsLive      Boolean  @default(false)
+  capabilitiesJson  Json     @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  connections ProviderConnection[]
+}
+
+model ProviderConnection {
+  id                        String                   @id @default(cuid())
+  organizationId            String
+  environment               Environment
+  providerCode              String
+  merchantEntityRef         String                   @default("default")
+  businessUnit              String                   @default("default")
+  displayLabel              String
+  status                    ProviderConnectionStatus @default(DRAFT)
+  isDefault                 Boolean                  @default(false)
+  priority                  Int                      @default(100)
+  configJson                Json                     @default("{}")
+  providerConfigNamespace   Json                     @default("{}")
+  credentialsEnc            String
+  credentialKeyVersion      Int                      @default(1)
+  credentialsRevokedAt      DateTime?
+  verifiedIdentityMasked    String?
+  providerAccountRef        String?
+  lastVerifiedAt            DateTime?
+  verificationBlockedReason String?
+  callbackRegistered        Boolean                  @default(false)
+  version                   Int                      @default(1)
+  healthStatus              String                   @default("UNKNOWN")
+  lastCheckedAt             DateTime?
+  createdAt                 DateTime                 @default(now())
+  updatedAt                 DateTime                 @updatedAt
+  deletedAt                 DateTime?
+
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  providerCatalog  ProviderCatalog   @relation(fields: [providerCode], references: [code], onDelete: Restrict)
+  routingPolicies  RoutingPolicy[]
+  routingDecisions RoutingDecision[]
+  attempts         ProviderAttempt[]
+
+  @@unique([organizationId, environment, providerCode, merchantEntityRef])
+  @@unique([organizationId, id])
+  @@index([organizationId, environment, status])
+}
+
+model SecretVaultEntry {
+  id             String      @id @default(cuid())
+  organizationId String
+  environment    Environment
+  ownerType      String
+  ownerId        String
+  keyVersion     Int         @default(1)
+  ciphertextEnc  String
+  rotatedAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, ownerType, ownerId])
+  @@index([organizationId, environment, ownerType])
+}
+
+model RoutingPolicy {
+  id                  String      @id @default(cuid())
+  organizationId      String
+  environment         Environment
+  primaryConnectionId String
+  isActive            Boolean     @default(true)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  primaryConnection ProviderConnection @relation(fields: [organizationId, primaryConnectionId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, environment])
+}
+
+model RoutingDecision {
+  id                   String      @id @default(cuid())
+  organizationId       String
+  paymentOrderId       String      @unique
+  environment          Environment
+  selectedConnectionId String
+  providerCode         String
+  connectionVersion    Int
+  policyVersion        Int         @default(1)
+  reason               String
+  candidatesJson       Json        @default("[]")
+  createdAt            DateTime    @default(now())
+
+  organization       Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder       PaymentOrder       @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+  selectedConnection ProviderConnection @relation(fields: [organizationId, selectedConnectionId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, paymentOrderId])
+  @@index([organizationId, environment, createdAt])
+}
+
+model ApiKey {
+  id              String      @id @default(cuid())
+  organizationId  String
+  environment     Environment
+  name            String
+  keyPrefix       String
+  keyHash         String      @unique
+  scopes          String[]    @default(["payin:create", "payin:status"])
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdByUserId String
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("ApiKeyCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, environment])
+  @@index([keyPrefix])
+}
+
+model WebhookEndpoint {
+  id                  String      @id @default(cuid())
+  organizationId      String
+  environment         Environment
+  url                 String
+  signingSecretEnc    String
+  isActive            Boolean     @default(true)
+  verifiedAt          DateTime?
+  circuitState        String      @default("CLOSED")
+  consecutiveFailures Int         @default(0)
+  circuitOpenUntil    DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  deletedAt           DateTime?
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deliveries   WebhookDeliveryAttempt[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, environment, isActive])
+}
+
+model PaymentOrder {
+  id                   String              @id @default(cuid())
+  organizationId       String
+  environment          Environment
+  merchantOrderId      String
+  branchCode           String              @default("default")
+  amountPaise          BigInt
+  currency             String              @default("INR")
+  customerMobileEnc    String
+  customerMobileMasked String
+  redirectUrl          String
+  remark1              String              @default("")
+  remark2              String              @default("")
+  requestFingerprint   String
+  checkoutTokenHash    String              @unique
+  checkoutTokenEnc     String
+  checkoutExpiresAt    DateTime
+  internalStatus       OrderInternalStatus @default(CREATED)
+  externalTxnStatus    LegacyTxnStatus     @default(PENDING)
+  verifiedUtr          String?
+  verifiedAt           DateTime?
+  lastPolledAt         DateTime?
+  pollCount            Int                 @default(0)
+  nextPollAt           DateTime?
+  version              Int                 @default(1)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  organization         Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  routingDecision      RoutingDecision?
+  attempts             ProviderAttempt[]
+  events               PaymentEvent[]
+  transitions          OrderStateTransition[]
+  observations         TransactionObservation[]
+  reconciliationIssues ReconciliationIssue[]
+  webhookDeliveries    WebhookDeliveryAttempt[]
+
+  @@unique([organizationId, environment, merchantOrderId])
+  @@unique([organizationId, id])
+  @@index([organizationId, environment, internalStatus, createdAt])
+  @@index([checkoutExpiresAt, internalStatus])
+  @@index([nextPollAt, internalStatus])
+}
+
+model ProviderAttempt {
+  id                   String   @id @default(cuid())
+  organizationId       String
+  paymentOrderId       String
+  providerConnectionId String
+  providerCode         String
+  connectionVersion    Int
+  providerOrderRef     String
+  providerCheckoutRef  String
+  status               String
+  requestMetaJson      Json     @default("{}")
+  responseMetaJson     Json     @default("{}")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  organization       Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder       PaymentOrder       @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+  providerConnection ProviderConnection @relation(fields: [organizationId, providerConnectionId], references: [organizationId, id], onDelete: Restrict)
+  events             PaymentEvent[]
+
+  @@unique([providerCode, providerOrderRef])
+  @@index([organizationId, paymentOrderId])
+}
+
+model PaymentEvent {
+  id                String   @id @default(cuid())
+  organizationId    String
+  paymentOrderId    String
+  providerAttemptId String?
+  eventType         String
+  source            String
+  verified          Boolean  @default(false)
+  normalizedStatus  String?
+  amountPaise       BigInt?
+  currency          String?
+  utr               String?
+  rawEvidenceHash   String
+  payloadJson       Json     @default("{}")
+  createdAt         DateTime @default(now())
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder    PaymentOrder     @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+  providerAttempt ProviderAttempt? @relation(fields: [providerAttemptId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, paymentOrderId, createdAt])
+}
+
+model OrderStateTransition {
+  id             String              @id @default(cuid())
+  organizationId String
+  paymentOrderId String
+  fromStatus     OrderInternalStatus
+  toStatus       OrderInternalStatus
+  reason         String
+  actorType      String
+  actorId        String?
+  createdAt      DateTime            @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder PaymentOrder @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, paymentOrderId, createdAt])
+}
+
+model TransactionObservation {
+  id               String   @id @default(cuid())
+  organizationId   String
+  paymentOrderId   String
+  providerCode     String
+  observedStatus   String
+  observedAmount   BigInt?
+  observedCurrency String?
+  observedUtr      String?
+  observedAt       DateTime @default(now())
+  rawMetaJson      Json     @default("{}")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder PaymentOrder @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, paymentOrderId, observedAt])
+}
+
+model ReconciliationIssue {
+  id                        String               @id @default(cuid())
+  organizationId            String
+  paymentOrderId            String
+  issueType                 String
+  category                  String               @default("GENERAL")
+  severity                  String               @default("HIGH")
+  status                    ReconciliationStatus @default(OPEN)
+  assignedToUserId          String?
+  reverificationRequestedAt DateTime?
+  detailsJson               Json                 @default("{}")
+  createdAt                 DateTime             @default(now())
+  resolvedAt                DateTime?
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentOrder PaymentOrder         @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+  notes        ReconciliationNote[]
+
+  @@index([organizationId, status])
+  @@index([status, createdAt])
+}
+
+model ReconciliationNote {
+  id             String   @id @default(cuid())
+  organizationId String
+  issueId        String
+  authorUserId   String
+  authorScope    String
+  note           String
+  createdAt      DateTime @default(now())
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  issue        ReconciliationIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([issueId, createdAt])
+}
+
+model OutboxEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  aggregateType  String
+  aggregateId    String
+  eventType      String
+  payloadJson    Json
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now())
+  processedAt    DateTime?
+  lastError      String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([organizationId, createdAt])
+}
+
+model IncomingEventReceipt {
+  id              String    @id @default(cuid())
+  providerCode    String
+  providerEventId String?
+  idempotencyKey  String    @unique
+  signatureValid  Boolean
+  payloadHash     String
+  processedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([providerCode, createdAt])
+}
+
+model WebhookDeliveryAttempt {
+  id                  String                @id @default(cuid())
+  organizationId      String
+  webhookEndpointId   String
+  paymentOrderId      String
+  eventId             String
+  dedupeKey           String?               @unique
+  requestHeadersJson  Json
+  requestBody         String
+  responseStatus      Int?
+  responseBodySnippet String?
+  latencyMs           Int?
+  errorCategory       String?
+  status              WebhookDeliveryStatus @default(PENDING)
+  attemptNumber       Int                   @default(1)
+  nextRetryAt         DateTime?
+  deadLetteredAt      DateTime?
+  isTestEvent         Boolean               @default(false)
+  createdAt           DateTime              @default(now())
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  webhookEndpoint WebhookEndpoint @relation(fields: [organizationId, webhookEndpointId], references: [organizationId, id], onDelete: Cascade)
+  paymentOrder    PaymentOrder    @relation(fields: [organizationId, paymentOrderId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, paymentOrderId, createdAt])
+  @@index([organizationId, webhookEndpointId, createdAt])
+  @@index([status, nextRetryAt])
+}
+
+model AuditEvent {
+  id             String   @id @default(cuid())
+  organizationId String?
+  actorUserId    String?
+  actorScope     String
+  action         String
+  targetType     String
+  targetId       String?
+  metadataJson   Json     @default("{}")
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actorUser    User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorScope, createdAt])
+}
+
+model ServiceHeartbeat {
+  id          String   @id @default(cuid())
+  serviceName String   @unique
+  status      String
+  lastSeenAt  DateTime @default(now())
+  metaJson    Json     @default("{}")
+}
