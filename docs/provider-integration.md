@@ -36,20 +36,22 @@ All providers implement `PaymentProviderAdapter` in `packages/contracts/src/prov
 | Capability | `mock` (Sandbox Primary) | `mock_secondary` (Sandbox Secondary) | `paytm` (Authorized Integration) |
 | --- | --- | --- | --- |
 | Integration Type | `MOCK` | `MOCK` | `OFFICIAL_API` |
-| Operational Status | `AVAILABLE` (Sandbox only) | `AVAILABLE` (Sandbox only) | `BLOCKED_PREREQUISITES` |
-| Hosted Checkout | Yes (Sandbox) | Yes (Sandbox) | **BLOCKED** |
-| Status Lookup | Yes (Sandbox) | Yes (Sandbox) | **BLOCKED** |
-| Authenticated Webhooks | Yes (Sandbox HMAC) | Yes (Sandbox HMAC) | **BLOCKED** |
+| Operational Status | `AVAILABLE` (Sandbox only) | `AVAILABLE` (Sandbox only) | `AVAILABLE` |
+| Hosted Checkout | Yes (Sandbox) | Yes (Sandbox) | Yes (Paytm's own page) |
+| Status Lookup | Yes (Sandbox) | Yes (Sandbox) | Yes (official v3 status API) |
+| Authenticated Webhooks | Yes (Sandbox HMAC) | Yes (Sandbox HMAC) | Yes (`CHECKSUMHASH`, then confirmed by status API) |
 | Dynamic QR | No | No | No (Requires official approval) |
 | Refunds | No (Returns HTTP 501) | No (Returns HTTP 501) | No |
 | Settlement Reports | No | No | No |
-| Live Environment | **Disabled** (Prod boot guard) | **Disabled** (Prod boot guard) | **BLOCKED** |
+| Live Environment | **Disabled** (Prod boot guard) | **Disabled** (Prod boot guard) | Yes, with production MID and key |
 
-### Exact Blocked Live Prerequisites for Paytm (`paytm`)
-1. `OFFICIAL_PAYTM_API_DOCS_REQUIRED` — Official Paytm Partner / Merchant API specification supplied by the platform owner.
-2. `AUTHORIZED_MERCHANT_OR_PARTNER_CREDENTIALS_REQUIRED` — Delegated partner credentials or permitted merchant-scoped API credentials (or merchant-hosted connector spec if the merchant must hold keys directly).
-3. `PROVIDER_APPROVED_SANDBOX_TEST_PROCEDURE_REQUIRED` — Provider-approved sandbox credentials and verification procedure.
-4. `OFFICIAL_CALLBACK_SIGNATURE_SPEC_REQUIRED` — Official webhook/callback raw-body signature verification algorithm and header/body schema.
+### Paytm (`paytm`)
+- **Connect:** the merchant enters MID and Merchant Key (Paytm dashboard, Developer Settings, API Keys). The connection becomes `ACTIVE` only when Paytm issues a payment token for them. `SANDBOX` always uses `securestage.paytmpayments.com`, `LIVE` always `secure.paytmpayments.com`.
+- **Pay:** `/payment/:token` → `POST /api/checkout/:token/start` → the browser posts to Paytm's page → Paytm sends it back to `/api/provider-callbacks/paytm/:connectionId/return/:token`, which redirects to `/payment/:token`. `APP_BASE_URL` must be public HTTPS and forward `/api` to the API.
+- **Webhook (recommended):** in the Paytm dashboard set the payment webhook to `https://<domain>/api/provider-callbacks/paytm/<connectionId>`.
+- **Verify:** the signature is checked, then Paytm's status API decides. `PaymentVerificationService` (API process) also asks about open orders every minute, so closed pages and lost callbacks do not matter. Orders expire only after Paytm says nobody paid; after three days without a final answer a reconciliation issue is opened.
+- **Not supported:** refunds, settlements, QR inventory. Refund in the Paytm dashboard.
+- **Not yet tried** with a real Paytm account. Before going live: one paid, one failed and one abandoned payment with staging details.
 
 ## 3. Adding Future Payment Providers (Without Modifying Public PayIN API)
 1. Implement `PaymentProviderAdapter` in `apps/api/src/providers/<provider>.adapter.ts` with strict Zod configuration validation and explicit `ProviderCapabilities`.

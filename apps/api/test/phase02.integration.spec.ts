@@ -72,7 +72,7 @@ describe('Phase 02 Integration Suite — Providers, Routing, Signed Webhooks, Se
     await prisma?.$disconnect();
   });
 
-  it('1. Paytm connection wizard rejects OTP/password fields and saves authorized MID honestly as AWAITING_AUTHORIZATION / BLOCKED', async () => {
+  it('1. Paytm connection wizard rejects OTP/password fields and saves a MID without its key as AWAITING_AUTHORIZATION', async () => {
     const ownerAgent = request.agent(app.getHttpServer());
     await ownerAgent.post('/api/v1/auth/login').send({
       email: SEED_FIXTURES.acmeOwnerEmail,
@@ -91,7 +91,7 @@ describe('Phase 02 Integration Suite — Providers, Routing, Signed Webhooks, Se
     expect(otpReject.status).toBe(400);
     expect(otpReject.body.message).toMatch(/never collects Paytm passwords, login OTPs/i);
 
-    // Valid authorized MID config -> stored in AWAITING_AUTHORIZATION + BLOCKED prerequisites
+    // Valid authorized MID config -> stored in AWAITING_AUTHORIZATION until the key is added
     const paytmRes = await ownerAgent.post('/api/v1/providers/connections').send({
       environment: 'SANDBOX',
       providerCode: 'paytm',
@@ -102,9 +102,9 @@ describe('Phase 02 Integration Suite — Providers, Routing, Signed Webhooks, Se
     });
     expect(paytmRes.status).toBe(201);
     expect(paytmRes.body.connection.status).toBe('AWAITING_AUTHORIZATION');
-    expect(paytmRes.body.connection.errorCategory).toBe('BLOCKED');
+    expect(paytmRes.body.connection.errorCategory).toBe('CONFIGURATION');
     expect(paytmRes.body.connection.verifiedIdentityMasked).toContain('5566');
-    expect(paytmRes.body.connection.missingPrerequisites.length).toBeGreaterThanOrEqual(3);
+    expect(paytmRes.body.connection.missingPrerequisites).toEqual(['PAYTM_MERCHANT_KEY_REQUIRED']);
   });
 
   it('2. Extensible second adapter (mock_secondary) routes via RoutingDecision and delivers real signed HTTP webhook + replay', async () => {

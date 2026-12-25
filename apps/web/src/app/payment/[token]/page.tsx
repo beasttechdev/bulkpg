@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, ExternalLink, ShieldCheck, XCircle } from 'lucide-react';
-import { apiFetch, BRAND_NAME } from '@/lib/api';
+import { ApiError, apiFetch, BRAND_NAME } from '@/lib/api';
 import { StatusBadge } from '@/components/status-badge';
 
 interface CheckoutSession {
@@ -21,6 +21,8 @@ interface CheckoutSession {
   createdAtIst: string;
   isSandboxMock: boolean;
   redirectUrl: string | null;
+  canPay: boolean;
+  paymentStarted: boolean;
 }
 
 const MOCK_SCENARIOS = [
@@ -60,6 +62,44 @@ export default function HostedCheckoutPage() {
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
+
+  // The server asks the provider; this page only waits for its answer
+  const waiting = Boolean(session?.paymentStarted && session.txnStatus === 'PENDING');
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => void loadSession(), 11_000);
+    return () => clearInterval(timer);
+  }, [waiting, loadSession]);
+
+  const payNow = async () => {
+    setActing(true);
+    setNotice(null);
+    try {
+      const page = await apiFetch<{ action: string; fields: Record<string, string> }>(
+        `/api/checkout/${encodeURIComponent(params.token)}/start`,
+        { method: 'POST' },
+      );
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = page.action;
+      for (const [name, value] of Object.entries(page.fields)) {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      }
+      document.body.appendChild(form);
+      form.submit();
+    } catch (err) {
+      setNotice(
+        err instanceof ApiError && err.status < 500
+          ? err.message
+          : 'The payment page could not be opened. You have not been charged. Please try again.',
+      );
+      setActing(false);
+    }
+  };
 
   const runMockScenario = async (scenario: string) => {
     setActing(true);
@@ -172,9 +212,13 @@ export default function HostedCheckoutPage() {
                   <div className="flex items-start gap-2.5 text-xs text-slate-600">
                     <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                     <p>
-                      Awaiting authoritative verification from the merchant&apos;s connected
-                      payment provider. This orchestration page never collects card numbers, bank
-                      passwords, or OTPs.
+                      {session.internalStatus === 'REVIEW_REQUIRED'
+                        ? 'This payment is being checked by hand. Please do not pay again; contact the merchant.'
+                        : session.paymentStarted
+                          ? 'Waiting for the payment to be confirmed. If money was already taken, do not pay again: this page updates by itself.'
+                          : session.canPay
+                            ? 'You pay on the secure page of the payment provider. This page never asks for card numbers, passwords or OTPs.'
+                            : 'Waiting for confirmation from the payment provider. This page never asks for card numbers, passwords or OTPs.'}
                     </p>
                   </div>
                 </div>
@@ -184,6 +228,25 @@ export default function HostedCheckoutPage() {
                 <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs text-indigo-900">
                   {notice}
                 </div>
+              )}
+
+              {session.canPay && (
+                <button
+                  type="button"
+                  disabled={acting}
+                  onClick={() => void payNow()}
+                  className={`w-full rounded-lg px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 ${
+                    session.paymentStarted
+                      ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                  }`}
+                >
+                  {acting
+                    ? 'Opening payment page...'
+                    : session.paymentStarted
+                      ? 'I have not paid yet, open the payment page again'
+                      : `Pay ₹${session.amountInr}`}
+                </button>
               )}
 
               {session.isSandboxMock && (

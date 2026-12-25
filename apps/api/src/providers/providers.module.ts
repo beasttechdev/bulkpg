@@ -247,7 +247,7 @@ export class ProvidersService {
     const adapter = this.registry.getAdapter(providerCode);
 
     // Block LIVE setup for sandbox-only providers like mock/mock_secondary
-    if (environment === 'LIVE' && !catalog.supportsLive && providerCode !== 'paytm') {
+    if (environment === 'LIVE' && !catalog.supportsLive) {
       throw new BadRequestException('Selected provider does not support LIVE environment');
     }
 
@@ -281,6 +281,18 @@ export class ProvidersService {
         throw new BadRequestException(err.message);
       }
       throw err;
+    }
+
+    // Open orders are checked with these credentials; another account would never find them
+    if (
+      existing?.lastVerifiedAt &&
+      existing.providerAccountRef &&
+      verification.providerAccountRef &&
+      existing.providerAccountRef !== verification.providerAccountRef
+    ) {
+      throw new BadRequestException(
+        'This connection belongs to another provider account. Use a new Merchant Entity / Branch Ref for the new account.',
+      );
     }
 
     const initialStatus = verification.lifecycleStatus as ProviderConnectionStatus;

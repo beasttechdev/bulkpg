@@ -21,6 +21,6 @@ Status: **All 3 Phases Completed & Verified**
 ## Readiness Assessment (Separate)
 - **Sandbox Readiness:** **READY** — All sandbox workflows, deterministic mock providers (`mock` & `mock_secondary`), hosted checkout, signed SSRF-safe webhooks, worker recovery, reconciliation, reports, admin console, and encrypted backup/restore are verified with real PostgreSQL tests.
 - **Production / Live Readiness:** **BLOCKED** — Production mock boot guard enforces `ALLOW_MOCK_PROVIDER=false`. Live activation requires:
-  1. Official authorized payment provider API documentation & credentials (Paytm remains `BLOCKED_PREREQUISITES`).
+  1. A staging and then a small live payment with a real Paytm account (adapter built 2026-12-25, D-010; tested only against a local stand-in).
   2. External cloud KMS/Secrets Manager & transactional email service configuration.
   3. Security penetration testing, legal/compliance sign-off, and explicit owner consent before approving live tenants (`liveApproved: true`).

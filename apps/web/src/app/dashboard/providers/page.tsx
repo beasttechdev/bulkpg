@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, ShieldAlert, Star, Unplug } from 'lucide-react';
+import { CheckCircle2, KeyRound, RefreshCw, Star, Unplug } from 'lucide-react';
 import { MerchantShell } from '@/components/merchant-shell';
 import { StatusBadge } from '@/components/status-badge';
 import { apiFetch } from '@/lib/api';
@@ -48,6 +48,8 @@ export default function ProvidersPage() {
   const [displayLabel, setDisplayLabel] = useState('Primary Sandbox Mock');
   const [cbSecret, setCbSecret] = useState('mock_cb_secret_sandbox_1234');
   const [paytmMid, setPaytmMid] = useState('');
+  const [paytmKey, setPaytmKey] = useState('');
+  const [paytmWebsite, setPaytmWebsite] = useState('');
   const [isDefault, setIsDefault] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,12 +79,13 @@ export default function ProvidersPage() {
               providerCode: 'paytm',
               merchantEntityRef,
               displayLabel,
-              isDefault: false,
+              isDefault,
               config: {
-                merchantId: paytmMid,
+                merchantId: paytmMid.trim(),
                 integrationMode: 'OFFICIAL_API',
+                ...(paytmWebsite.trim() ? { websiteName: paytmWebsite.trim() } : {}),
               },
-              credentials: {},
+              credentials: { merchantKey: paytmKey.trim() },
             }
           : {
               environment: 'SANDBOX',
@@ -100,7 +103,13 @@ export default function ProvidersPage() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setMessage(`Connection saved (${res.connection.status}): ${res.connection.verificationMessage}`);
+      const text = `Connection saved (${res.connection.status}): ${res.connection.verificationMessage}`;
+      if (res.connection.status === 'ACTIVE') {
+        setPaytmKey('');
+        setMessage(text);
+      } else {
+        setError(text);
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Connection wizard failed');
@@ -212,16 +221,16 @@ export default function ProvidersPage() {
             </h2>
 
             {selectedProvider === 'paytm' && (
-              <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
-                <div className="flex items-center gap-1.5 font-semibold">
-                  <ShieldAlert className="h-4 w-4" />
-                  Live / Sandbox Activation BLOCKED — Prerequisites Required
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <KeyRound className="h-4 w-4" />
+                  Your Paytm Merchant ID and Merchant Key
                 </div>
                 <p className="mt-1">
-                  Paytm onboarding records your authorized Merchant ID safely in{' '}
-                  <span className="font-mono">AWAITING_AUTHORIZATION</span> state until official
-                  Paytm Partner/Merchant API documentation and authorized credentials are supplied.
-                  Login OTPs and passwords are never requested.
+                  Find both in the Paytm dashboard under Developer Settings, API Keys. This connection is for{' '}
+                  <span className="font-semibold">{environment}</span>: use the{' '}
+                  {environment === 'LIVE' ? 'production' : 'test (staging)'} details. We check them with Paytm
+                  before the connection becomes active. Never enter your Paytm password or an OTP.
                 </p>
               </div>
             )}
@@ -256,19 +265,52 @@ export default function ProvidersPage() {
               </div>
 
               {selectedProvider === 'paytm' ? (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700">
-                    Authorized Paytm Merchant ID (MID)
+                <div className="space-y-3.5">
+                  <div>
+                  <label htmlFor="paytm-mid" className="block text-xs font-medium text-slate-700">
+                    Paytm Merchant ID (MID)
                   </label>
                   <input
+                    id="paytm-mid"
+                    autoComplete="off"
+                    spellCheck={false}
                     type="text"
                     required
                     minLength={4}
-                    placeholder="e.g. MERCH_TEST_0001"
                     value={paytmMid}
                     onChange={(e) => setPaytmMid(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
                   />
+                  </div>
+                  <div>
+                    <label htmlFor="paytm-key" className="block text-xs font-medium text-slate-700">
+                      Paytm Merchant Key (16 characters)
+                    </label>
+                    <input
+                      id="paytm-key"
+                      type="password"
+                      required
+                      autoComplete="new-password"
+                      value={paytmKey}
+                      onChange={(e) => setPaytmKey(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">Stored encrypted and never shown again.</p>
+                  </div>
+                  <div>
+                    <label htmlFor="paytm-website" className="block text-xs font-medium text-slate-700">
+                      Website name (optional)
+                    </label>
+                    <input
+                      id="paytm-website"
+                      type="text"
+                      autoComplete="off"
+                      placeholder={environment === 'LIVE' ? 'DEFAULT' : 'WEBSTAGING'}
+                      value={paytmWebsite}
+                      onChange={(e) => setPaytmWebsite(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                    />
+                  </div>
                 </div>
               ) : (
                 <div>
@@ -286,16 +328,14 @@ export default function ProvidersPage() {
                 </div>
               )}
 
-              {selectedProvider !== 'paytm' && (
-                <label className="flex items-center gap-2 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={isDefault}
-                    onChange={(e) => setIsDefault(e.target.checked)}
-                  />
-                  Set as default routing connection for {environment}
-                </label>
-              )}
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => setIsDefault(e.target.checked)}
+                />
+                Set as default routing connection for {environment}
+              </label>
 
               <button
                 type="submit"

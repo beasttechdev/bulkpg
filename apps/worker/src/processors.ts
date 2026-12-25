@@ -3,6 +3,13 @@ import { getPrismaClient, type PrismaClient } from '@payorch/db';
 
 const POLL_BACKOFF_SECONDS = [60, 180, 300, 600, 1200, 1800];
 const MAX_POLL_ATTEMPTS = POLL_BACKOFF_SECONDS.length;
+/**
+ * Orders at real providers are checked and expired by the API (PaymentVerificationService), which can ask the provider.
+ * Expiring one here without asking could throw away a payment that was made.
+ */
+const NOT_AT_A_REAL_PROVIDER = {
+  attempts: { none: { providerCode: { notIn: ['mock', 'mock_secondary'] } } },
+};
 const WEBHOOK_RETRY_DELAYS_SECONDS = [30, 120, 600, 1800];
 
 /**
@@ -16,6 +23,7 @@ export async function runOrderExpirySweep(
     where: {
       checkoutExpiresAt: { lt: now },
       internalStatus: { in: ['CREATED', 'CHECKOUT_READY', 'PENDING'] },
+      ...NOT_AT_A_REAL_PROVIDER,
     },
     take: 100,
   });
@@ -68,6 +76,7 @@ export async function runBoundedStatusPollingSweep(
       internalStatus: { in: ['CHECKOUT_READY', 'PENDING'] },
       nextPollAt: { lte: now },
       checkoutExpiresAt: { gt: now },
+      ...NOT_AT_A_REAL_PROVIDER,
     },
     include: {
       attempts: { orderBy: { createdAt: 'desc' }, take: 1 },

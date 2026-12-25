@@ -11,13 +11,20 @@ import {
   Param,
   Post,
   Req,
+  Res,
+  ServiceUnavailableException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { formatIstTimestamp, formatPaiseToFixed } from '@payorch/contracts';
+import type { Request, Response } from 'express';
+import { formatIstTimestamp, formatPaiseToFixed, ProviderAdapterError } from '@payorch/contracts';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.module';
 import { ProviderRegistry, ProvidersService } from '../providers/providers.module';
 import { OrderStateMachineService } from '../orders/order-state-machine.service';
+import { PaymentVerificationService } from '../orders/payment-verification.service';
+import { RateLimitService } from '../rate-limit/rate-limit.module';
+import { loadAndValidateEnv } from '../config/env';
 import { WebhooksService } from '../webhooks/webhooks.module';
 import { QueueService } from '../queue/queue.module';
 import { MockPaymentProviderAdapter, type MockScenario } from '../providers/mock.adapter';
@@ -37,8 +44,12 @@ const mockActionSchema = z.object({
   utr: z.string().regex(/^[A-Za-z0-9]{6,32}$/).optional(),
 });
 
+const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
 @Injectable()
 export class CheckoutService {
+  private readonly env = loadAndValidateEnv();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly providers: ProvidersService,
@@ -46,14 +57,12 @@ export class CheckoutService {
     private readonly stateMachine: OrderStateMachineService,
     private readonly webhooks: WebhooksService,
     private readonly queue: QueueService,
+    private readonly verification: PaymentVerificationService,
+    private readonly rateLimit: RateLimitService,
   ) {}
 
-  async getCheckoutSession(rawToken: string) {
-    if (!rawToken || rawToken.length < 16 || rawToken.length > 128) {
-      throw new NotFoundException('Checkout session not found');
-    }
-
-    const order = await this.prisma.paymentOrder.findUnique({
+  private findSessionOrder(rawToken: string) {
+    return this.prisma.paymentOrder.findUnique({
       where: { checkoutTokenHash: sha256Hex(rawToken) },
       include: {
         organization: { select: { brandName: true, name: true } },
@@ -64,6 +73,24 @@ export class CheckoutService {
         },
       },
     });
+  }
+
+  async getCheckoutSession(rawToken: string) {
+    if (!rawToken || rawToken.length < 16 || rawToken.length > 128) {
+      throw new NotFoundException('Checkout session not found');
+    }
+
+    let order = await this.findSessionOrder(rawToken);
+    // Once the customer went to pay, or time is up, the provider knows more than we do
+    const first = order?.attempts[0];
+    if (
+      order &&
+      this.verification.isReal(first?.providerCode) &&
+      (first?.status === 'CUSTOMER_REDIRECTED' || order.checkoutExpiresAt.getTime() < Date.now()) &&
+      (await this.verification.verify(order.id))
+    ) {
+      order = await this.findSessionOrder(rawToken);
+    }
 
     if (!order) {
       throw new NotFoundException('Checkout session not found');
@@ -75,7 +102,9 @@ export class CheckoutService {
         order.internalStatus === 'CHECKOUT_READY' ||
         order.internalStatus === 'PENDING');
 
-    if (isExpired) {
+    const realProvider = this.verification.isReal(order.attempts[0]?.providerCode);
+    // A real payment may still arrive: such an order expires only after the provider was asked
+    if (isExpired && !realProvider) {
       await this.stateMachine.applyTransition({
         organizationId: order.organizationId,
         paymentOrderId: order.id,
@@ -115,7 +144,73 @@ export class CheckoutService {
         isMockProvider &&
         process.env.NODE_ENV !== 'production',
       redirectUrl: isTerminal ? order.redirectUrl : null,
+      canPay: realProvider && !isTerminal && !isExpired && order.internalStatus !== 'REVIEW_REQUIRED',
+      paymentStarted: latestAttempt?.status === 'CUSTOMER_REDIRECTED',
     };
+  }
+
+  /** Opens the provider's own payment page for the customer. Returns the form their browser has to post there. */
+  async startPayment(rawToken: string) {
+    if (!TOKEN_RE.test(rawToken)) throw new NotFoundException('Checkout session not found');
+    const limit = await this.rateLimit.consume(`checkout:start:${sha256Hex(rawToken)}`, 10, 60);
+    if (!limit.allowed) {
+      throw new HttpException('Please wait a minute before you try again.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const order = await this.findSessionOrder(rawToken);
+    const attempt = order?.attempts[0];
+    if (!order || !attempt) throw new NotFoundException('Checkout session not found');
+    if (order.internalStatus !== 'CHECKOUT_READY' && order.internalStatus !== 'PENDING') {
+      throw new BadRequestException('This payment is already closed');
+    }
+    if (order.checkoutExpiresAt.getTime() < Date.now()) {
+      throw new GoneException('This payment link has expired');
+    }
+    const adapter = this.registry.getAdapter(attempt.providerCode);
+    if (!adapter.createCustomerSession) {
+      throw new BadRequestException('This provider has no payment page');
+    }
+    const connection = attempt.providerConnection;
+    if (connection.status !== 'ACTIVE' || connection.deletedAt) {
+      throw new ServiceUnavailableException('The merchant cannot take payments right now');
+    }
+
+    // Marked first: if anything breaks after the page opened, the scheduled check still knows about it
+    await this.prisma.providerAttempt.update({
+      where: { id: attempt.id },
+      data: { status: 'CUSTOMER_REDIRECTED' },
+    });
+    try {
+      const ctx = await this.providers.buildConnectionContext(connection, 'customer_payment_page');
+      const base = this.env.APP_BASE_URL.replace(/\/$/, '');
+      return await adapter.createCustomerSession(ctx, {
+        providerOrderRef: attempt.providerOrderRef,
+        amountPaise: order.amountPaise,
+        returnUrl: `${base}/api/provider-callbacks/${attempt.providerCode}/${connection.id}/return/${rawToken}`,
+      });
+    } catch (err) {
+      if (!(err instanceof ProviderAdapterError)) throw err;
+      console.warn(
+        `[checkout] payment page not opened for order ${order.id}: ${err.category} ${JSON.stringify(err.details)}`,
+      );
+      throw new ServiceUnavailableException('The payment page could not be opened');
+    }
+  }
+
+  /** The customer's browser comes back from the provider. Whatever it carries, they end up on their own payment page. */
+  async customerReturned(
+    providerCode: string,
+    connectionId: string,
+    token: string,
+    headers: Record<string, string | string[] | undefined>,
+    rawBody: string,
+    body: Record<string, unknown>,
+  ): Promise<string> {
+    try {
+      await this.processProviderCallback(providerCode, connectionId, headers, rawBody, body);
+    } catch (err) {
+      console.warn(`[checkout] return from ${connectionId} not processed: ${err instanceof Error ? err.name : 'error'}`);
+    }
+    return `${this.env.APP_BASE_URL.replace(/\/$/, '')}${TOKEN_RE.test(token) ? `/payment/${token}` : '/'}`;
   }
 
   /**
@@ -353,6 +448,18 @@ export class CheckoutService {
   }
 }
 
+/** Providers send JSON or a form. A form with a repeated field is ambiguous and is treated as empty. */
+function callbackBody(req: Request): { rawBody: string; body: Record<string, unknown> } {
+  const json = (req.body ?? {}) as Record<string, unknown>;
+  const rawBody = (req as Request & { rawBodyString?: string }).rawBodyString ?? JSON.stringify(json);
+  if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/x-www-form-urlencoded')) {
+    return { rawBody, body: json };
+  }
+  const pairs = [...new URLSearchParams(rawBody)];
+  const body = Object.fromEntries(pairs);
+  return { rawBody, body: Object.keys(body).length === pairs.length ? body : {} };
+}
+
 @Controller('api')
 export class CheckoutController {
   constructor(private readonly checkout: CheckoutService) {}
@@ -367,21 +474,37 @@ export class CheckoutController {
     return this.checkout.triggerSandboxMockAction(token, body);
   }
 
+  @Post('checkout/:token/start')
+  async start(@Param('token') token: string) {
+    return this.checkout.startPayment(token);
+  }
+
+  @Post('provider-callbacks/:providerCode/:connectionId/return/:token')
+  async customerReturn(
+    @Param('providerCode') providerCode: string,
+    @Param('connectionId') connectionId: string,
+    @Param('token') token: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const { rawBody, body } = callbackBody(req);
+    const url = await this.checkout.customerReturned(providerCode, connectionId, token, req.headers, rawBody, body);
+    res.redirect(HttpStatus.SEE_OTHER, url);
+  }
+
   @Post('provider-callbacks/:providerCode/:connectionId')
   async providerCallback(
     @Param('providerCode') providerCode: string,
     @Param('connectionId') connectionId: string,
     @Req() req: Request,
-    @Body() body: Record<string, unknown>,
   ) {
-    const rawBody =
-      (req as Request & { rawBodyString?: string }).rawBodyString ?? JSON.stringify(body ?? {});
+    const { rawBody, body } = callbackBody(req);
     return this.checkout.processProviderCallback(
       providerCode,
       connectionId,
       req.headers,
       rawBody,
-      body ?? {},
+      body,
     );
   }
 }

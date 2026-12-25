@@ -166,7 +166,7 @@ export default function PaymentsPage() {
             <option value="">All Providers</option>
             <option value="mock">Sandbox Mock</option>
             <option value="mock_secondary">Sandbox Mock Secondary</option>
-            <option value="paytm">Paytm (Blocked)</option>
+            <option value="paytm">Paytm</option>
           </select>
           <select
             value={status}

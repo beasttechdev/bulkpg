@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "test:unit": "vitest run src",
-    "test:integration": "vitest run test"
+    "test:integration": "vitest run test --no-file-parallelism"
   },
   "dependencies": {
     "@nestjs/common": "11.0.12",

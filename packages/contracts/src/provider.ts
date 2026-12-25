@@ -110,6 +110,19 @@ export interface ProviderCheckoutInitResult {
   metadata: Record<string, unknown>;
 }
 
+export interface ProviderCustomerSessionRequest {
+  providerOrderRef: string;
+  amountPaise: bigint;
+  /** Where the provider sends the customer's browser afterwards. */
+  returnUrl: string;
+}
+
+/** A form the customer's browser posts to the provider's own payment page. */
+export interface ProviderCustomerSession {
+  action: string;
+  fields: Record<string, string>;
+}
+
 export type NormalizedProviderOutcome =
   | 'PENDING'
   | 'VERIFIED_SUCCESS'
@@ -118,6 +131,8 @@ export type NormalizedProviderOutcome =
 
 export interface ProviderStatusCheckResult {
   outcome: NormalizedProviderOutcome;
+  /** The provider knows of no payment for this order: safe to expire once nobody can pay any more. */
+  noPaymentAttempt?: boolean;
   providerOrderRef: string;
   providerAccountRef?: string;
   amountPaise?: bigint;
@@ -176,6 +191,12 @@ export interface PaymentProviderAdapter {
     ctx: ProviderConnectionContext,
     req: ProviderCheckoutInitRequest,
   ): Promise<ProviderCheckoutInitResult>;
+
+  /** Providers with their own payment page. Called each time the customer chooses to pay. */
+  createCustomerSession?(
+    ctx: ProviderConnectionContext,
+    req: ProviderCustomerSessionRequest,
+  ): Promise<ProviderCustomerSession>;
 
   checkStatus(
     ctx: ProviderConnectionContext,

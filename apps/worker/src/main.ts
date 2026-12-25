@@ -34,13 +34,18 @@ async function bootstrap(): Promise<void> {
     async (job) => {
       const orderId = String(job.data?.paymentOrderId ?? '');
       if (!orderId) return;
-      const order = await prisma.paymentOrder.findUnique({ where: { id: orderId } });
-      if (!order) return;
+      const order = await prisma.paymentOrder.findUnique({
+        where: { id: orderId },
+        include: { attempts: { orderBy: { createdAt: 'desc' }, take: 1 } },
+      });
+      const providerCode = order?.attempts[0]?.providerCode;
+      // Real providers are asked by the API itself
+      if (!order || (providerCode !== 'mock' && providerCode !== 'mock_secondary')) return;
       await prisma.transactionObservation.create({
         data: {
           organizationId: order.organizationId,
           paymentOrderId: order.id,
-          providerCode: 'mock',
+          providerCode,
           observedStatus: order.internalStatus,
           observedAmount: order.amountPaise,
           observedCurrency: order.currency,

@@ -22,6 +22,34 @@ export const SEED_FIXTURES = {
   acmePendingCheckoutToken: 'seed_acme_pending_checkout_token_00000001',
 } as const;
 
+const PAYTM_CATALOG = {
+  displayName: 'Paytm Payment Gateway',
+  description:
+    'Official Paytm Payment Gateway with your own Merchant ID and Merchant Key. Customers pay on Paytm. Passwords, OTPs and dashboard sessions are never asked for.',
+  integrationType: 'OFFICIAL_API',
+  operationalStatus: 'AVAILABLE',
+  prerequisitesJson: [
+    'Paytm Payment Gateway account',
+    'Merchant ID (MID) and Merchant Key: staging ones for SANDBOX, production ones for LIVE',
+  ],
+  docsUrl: 'https://www.paytmpayments.com/docs/',
+  supportsSandbox: true,
+  supportsLive: true,
+  capabilitiesJson: {
+    supportsCheckout: true,
+    eligiblePaymentMethods: ['PAYTM_HOSTED'],
+    supportsStatusLookup: true,
+    supportsWebhooks: true,
+    supportsDynamicQr: false,
+    supportsRefunds: false,
+    supportsSettlements: false,
+    supportsReporting: false,
+    supportsAccountHealth: true,
+    supportsSandbox: true,
+    supportsLive: true,
+  },
+};
+
 export async function seedDatabase(client: PrismaClient): Promise<void> {
   const now = new Date();
   const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
@@ -131,40 +159,8 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
 
   await client.providerCatalog.upsert({
     where: { code: 'paytm' },
-    update: {
-      integrationType: 'OFFICIAL_API',
-      operationalStatus: 'BLOCKED_PREREQUISITES',
-    },
-    create: {
-      code: 'paytm',
-      displayName: 'Paytm for Business (Authorized Integration)',
-      description:
-        'Official merchant/partner integration slot for Paytm. Never collects Paytm account passwords, login OTPs, or dashboard session cookies. Activation is BLOCKED until official Paytm Partner/Merchant API documentation and authorized test/live credentials are supplied.',
-      integrationType: 'OFFICIAL_API',
-      operationalStatus: 'BLOCKED_PREREQUISITES',
-      prerequisitesJson: [
-        'Official Paytm Partner / Merchant API specification supplied by owner',
-        'Authorized merchant-scoped or delegated partner credentials (never login OTP/cookies)',
-        'Verified provider-hosted checkout & official callback signature specification',
-        'Provider-approved sandbox test credentials before live activation',
-      ],
-      isGloballyEnabled: true,
-      supportsSandbox: false,
-      supportsLive: false,
-      capabilitiesJson: {
-        supportsCheckout: false,
-        eligiblePaymentMethods: [],
-        supportsStatusLookup: false,
-        supportsWebhooks: false,
-        supportsDynamicQr: false,
-        supportsRefunds: false,
-        supportsSettlements: false,
-        supportsReporting: false,
-        supportsAccountHealth: false,
-        supportsSandbox: false,
-        supportsLive: false,
-      },
-    },
+    update: PAYTM_CATALOG,
+    create: { code: 'paytm', isGloballyEnabled: true, ...PAYTM_CATALOG },
   });
 
   await client.user.upsert({

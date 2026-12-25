@@ -50,3 +50,8 @@
 
 ## D-009: Per-Environment HKDF Credential Vault & SSRF-Safe Webhooks
 - **Decision:** Derived separate AES-256-GCM subkeys per `(environment, keyVersion)` via HKDF-SHA256 (`packages/db/src/crypto.ts`) backed by `SecretVaultEntry` and audited in `AuditEvent` without logging secret values. Outbound merchant webhooks enforce HTTPS, block private/loopback/link-local/cloud-metadata IP ranges both syntactically and after `dns.lookup(..., { all: true })`, disable HTTP redirects (`redirect: 'manual'`), enforce a 5s timeout, apply bounded exponential backoff + jitter with circuit breaking and DLQ, and preserve the exact 6-field `application/x-www-form-urlencoded` body.
+
+## D-010: Official Paytm Payment Gateway (replaces the blocked slot of D-008)
+- **Decision:** Integrate Paytm's official Payment Gateway API with each merchant's own MID and Merchant Key. The ban on passwords, OTPs, cookies and dashboard sessions from D-008 stays.
+- **Decision:** A callback never decides a payment. After a valid signature the outcome comes from the status API. Provider problems (Paytm reports its own system error as `TXN_FAILURE`, code 501) never fail an order.
+- **Decision:** Checks of real providers run in the API, where adapters and vault are, and are claimed in the database. The worker keeps to mock orders.

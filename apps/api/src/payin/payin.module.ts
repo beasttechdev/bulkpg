@@ -25,6 +25,7 @@ import {
   type PayinErrorResponse,
 } from '@payorch/contracts';
 import { PrismaService } from '../prisma/prisma.module';
+import { PaymentVerificationService } from '../orders/payment-verification.service';
 import { ApiKeysService } from '../api-keys/api-keys.module';
 import { EntitlementService } from '../plans/plans.module';
 import { ProviderRegistry, ProvidersService } from '../providers/providers.module';
@@ -134,6 +135,7 @@ export class PayinPublicService {
     private readonly queue: QueueService,
     private readonly rateLimit: RateLimitService,
     private readonly audit: AuditService,
+    private readonly verification: PaymentVerificationService,
   ) {}
 
   private buildPaymentUrl(checkoutToken: string): string {
@@ -495,15 +497,18 @@ export class PayinPublicService {
     }
 
     // Existing orders remain trackable even when subscription plan expires or provider disconnects
-    const order = await this.prisma.paymentOrder.findUnique({
-      where: {
-        organizationId_environment_merchantOrderId: {
-          organizationId: apiKey.organizationId,
-          environment: apiKey.environment,
-          merchantOrderId: parsed.data.order_id,
-        },
+    const orderKey = {
+      organizationId_environment_merchantOrderId: {
+        organizationId: apiKey.organizationId,
+        environment: apiKey.environment,
+        merchantOrderId: parsed.data.order_id,
       },
-    });
+    };
+    let order = await this.prisma.paymentOrder.findUnique({ where: orderKey });
+    // Real providers are asked right away (at most once in ten seconds), so the answer is current
+    if (order && (await this.verification.verify(order.id))) {
+      order = await this.prisma.paymentOrder.findUnique({ where: orderKey });
+    }
 
     if (!order) {
       return {

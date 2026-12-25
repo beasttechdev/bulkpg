@@ -33,6 +33,7 @@ import {
   type RequestWithAuth,
 } from '../rbac/rbac.module';
 import { OrderStateMachineService } from './order-state-machine.service';
+import { PaymentVerificationService } from './payment-verification.service';
 
 @Injectable()
 export class OrdersService {
@@ -44,6 +45,7 @@ export class OrdersService {
     private readonly providers: ProvidersService,
     private readonly registry: ProviderRegistry,
     private readonly stateMachine: OrderStateMachineService,
+    private readonly verification: PaymentVerificationService,
   ) {}
 
   async getDashboardSummary(organizationId: string, environment?: Environment) {
@@ -417,7 +419,7 @@ export class OrdersService {
       });
 
       if (obs.outcome === 'VERIFIED_SUCCESS' || obs.outcome === 'VERIFIED_FAILURE' || obs.outcome === 'EXPIRED') {
-        await this.stateMachine.applyTransition({
+        const decision = await this.stateMachine.applyTransition({
           organizationId,
           paymentOrderId: order.id,
           providerAttemptId: attempt.id,
@@ -432,6 +434,7 @@ export class OrdersService {
           verifiedUtr: obs.utr,
           rawEvidence: obs.rawEvidence,
         });
+        await this.verification.announce(organizationId, order.id, decision);
       }
 
       await this.audit.record({
@@ -810,7 +813,7 @@ export class OrdersController {
 @Global()
 @Module({
   controllers: [OrdersController],
-  providers: [OrdersService, OrderStateMachineService],
-  exports: [OrdersService, OrderStateMachineService],
+  providers: [OrdersService, OrderStateMachineService, PaymentVerificationService],
+  exports: [OrdersService, OrderStateMachineService, PaymentVerificationService],
 })
 export class OrdersModule {}

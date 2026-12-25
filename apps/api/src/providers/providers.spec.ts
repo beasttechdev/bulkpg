@@ -15,7 +15,7 @@ describe('HKDF per-environment credential vault boundaries', () => {
   });
 });
 
-describe('PaytmProviderAdapter security & blocked prerequisite contract', () => {
+describe('PaytmProviderAdapter security contract', () => {
   const adapter = new PaytmProviderAdapter();
 
   it('rejects any password, OTP, cookie, or CSRF credential fields immediately', async () => {
@@ -46,7 +46,7 @@ describe('PaytmProviderAdapter security & blocked prerequisite contract', () => 
     ).rejects.toThrow(/Forbidden credential type/i);
   });
 
-  it('returns honest AWAITING_AUTHORIZATION + BLOCKED prerequisites for valid MID config', async () => {
+  it('waits for the Merchant Key when only the MID is given', async () => {
     const res = await adapter.verifyConnection({
       connectionId: 'c1',
       organizationId: 'org1',
@@ -57,40 +57,9 @@ describe('PaytmProviderAdapter security & blocked prerequisite contract', () => 
       config: { merchantId: 'MERCH_AUTH_9876', integrationMode: 'OFFICIAL_API' },
       credentials: {},
     });
-
-    expect(res.ok).toBe(false);
-    expect(res.lifecycleStatus).toBe('AWAITING_AUTHORIZATION');
-    expect(res.errorCategory).toBe('BLOCKED');
+    expect(res).toMatchObject({ ok: false, lifecycleStatus: 'AWAITING_AUTHORIZATION' });
     expect(res.verifiedIdentityMasked).toContain('9876');
-    expect(res.missingPrerequisites?.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it('throws typed BLOCKED ProviderAdapterError on checkout/status calls', async () => {
-    await expect(
-      adapter.initializeCheckout(
-        {
-          connectionId: 'c1',
-          organizationId: 'org1',
-          environment: 'LIVE',
-          providerCode: 'paytm',
-          connectionVersion: 1,
-          merchantEntityRef: 'default',
-          config: {},
-          credentials: {},
-        },
-        {
-          orderId: 'o1',
-          merchantOrderId: 'M1',
-          amountPaise: 100n,
-          currency: 'INR',
-          customerMobileMasked: '******3210',
-          remark1: '',
-          remark2: '',
-          hostedCheckoutUrl: 'https://gateway.example/payment/tok',
-          callbackUrl: 'https://gateway.example/api/provider-callbacks/paytm/c1',
-        },
-      ),
-    ).rejects.toThrow(/BLOCKED/);
+    expect(res.missingPrerequisites).toEqual(['PAYTM_MERCHANT_KEY_REQUIRED']);
   });
 });
 
