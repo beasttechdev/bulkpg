@@ -1,0 +1,290 @@
+openapi: 3.1.0
+info:
+  title: FreeGateway.in Paytm Provider Management API
+  version: 1.0.0
+  description: >-
+    OpenAPI 3.1 specification for existing FreeGateway.in provider connection,
+    health, lifecycle, and callback routes for the `paytm` provider adapter.
+    Proposed routes not yet implemented in code are explicitly marked with
+    `x-status: PROPOSED_NOT_IMPLEMENTED`.
+servers:
+  - url: https://freegateway.in
+    description: FreeGateway.in production base URL (placeholder)
+paths:
+  /api/v1/providers/catalog:
+    get:
+      operationId: listProviderCatalog
+      summary: List provider catalog and capabilities
+      security:
+        - merchantSession: []
+      responses:
+        '200':
+          description: Provider catalog returned
+  /api/v1/providers/connections:
+    get:
+      operationId: listProviderConnections
+      summary: List masked merchant provider connections
+      security:
+        - merchantSession: []
+      responses:
+        '200':
+          description: Masked connection metadata (never includes secrets)
+    post:
+      operationId: upsertProviderConnection
+      summary: Register or update an authorized Paytm provider connection
+      description: >-
+        Rejects forbidden credential keys (passwords, OTPs, cookies, CSRF tokens)
+        with HTTP 400. Returns AWAITING_AUTHORIZATION / BLOCKED until official
+        Paytm API docs and authorized credentials are provisioned.
+      security:
+        - merchantSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertConnectionRequest'
+            example:
+              environment: SANDBOX
+              providerCode: paytm
+              merchantEntityRef: primary
+              displayLabel: Example Paytm Merchant
+              config:
+                merchantId: MERCH_REDACTED_9876
+                integrationMode: OFFICIAL_API
+              credentials: {}
+      responses:
+        '200':
+          description: Connection saved and verification status returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpsertConnectionResponse'
+        '400':
+          description: Invalid config or forbidden credential field rejected
+  /api/v1/providers/connections/{id}/rotate-credentials:
+    post:
+      operationId: rotateConnectionCredentials
+      summary: Rotate authorized credentials for an existing connection
+      security:
+        - merchantSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credentials]
+              properties:
+                credentials:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        '200':
+          description: Credentials rotated in HKDF vault
+  /api/v1/providers/connections/{id}/lifecycle:
+    patch:
+      operationId: transitionConnectionLifecycle
+      summary: Suspend, disconnect, reconnect, or set default connection
+      security:
+        - merchantSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [suspend, disconnect, reconnect, set_default]
+                credentials:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        '200':
+          description: Lifecycle transition completed
+  /api/v1/providers/connections/{id}/health:
+    post:
+      operationId: checkConnectionHealth
+      summary: Check provider connection health
+      security:
+        - merchantSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Health status returned (HEALTHY, DEGRADED, UNHEALTHY, or BLOCKED)
+  /api/v1/providers/connections/{id}:
+    delete:
+      operationId: disableProviderConnection
+      summary: Disconnect connection and revoke vaulted credentials
+      security:
+        - merchantSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Connection disabled and credentials revoked
+  /api/v1/providers/connections/{id}/qr-codes:
+    get:
+      operationId: listConnectionQrCodes
+      summary: '[PROPOSED / NOT IMPLEMENTED] Read-only merchant QR inventory'
+      x-status: PROPOSED_NOT_IMPLEMENTED
+      description: >-
+        Not implemented in code. Conditional on official Paytm API documentation,
+        authorization, and pagination specification.
+      security:
+        - merchantSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '501':
+          description: Capability not supported or not yet implemented
+  /api/provider-callbacks/paytm/{connectionId}:
+    post:
+      operationId: receivePaytmCallback
+      summary: Receive and verify an inbound Paytm webhook callback
+      parameters:
+        - name: connectionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Callback processed (BLOCKED until official signature spec is provisioned)
+components:
+  securitySchemes:
+    merchantSession:
+      type: apiKey
+      in: cookie
+      name: session
+  schemas:
+    UpsertConnectionRequest:
+      type: object
+      required: [environment, providerCode, displayLabel]
+      properties:
+        environment:
+          type: string
+          enum: [SANDBOX, LIVE]
+        providerCode:
+          type: string
+          example: paytm
+        merchantEntityRef:
+          type: string
+          pattern: '^[a-zA-Z0-9_-]{1,64}$'
+          default: default
+        businessUnit:
+          type: string
+          default: default
+        displayLabel:
+          type: string
+          minLength: 2
+          maxLength: 120
+        isDefault:
+          type: boolean
+          default: false
+        priority:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 100
+        callbackRegistered:
+          type: boolean
+          default: false
+        config:
+          type: object
+          additionalProperties: true
+        credentials:
+          type: object
+          additionalProperties:
+            type: string
+    UpsertConnectionResponse:
+      type: object
+      properties:
+        connection:
+          type: object
+          properties:
+            id:
+              type: string
+              example: conn_example
+            environment:
+              type: string
+              enum: [SANDBOX, LIVE]
+            providerCode:
+              type: string
+              example: paytm
+            merchantEntityRef:
+              type: string
+            displayLabel:
+              type: string
+            status:
+              type: string
+              enum:
+                - DRAFT
+                - AWAITING_AUTHORIZATION
+                - VERIFYING
+                - ACTIVE
+                - ACTION_REQUIRED
+                - DISCONNECTED
+                - SUSPENDED
+                - ERROR
+            verifiedIdentityMasked:
+              type: string
+              nullable: true
+              example: PAYTM-************9876
+            healthStatus:
+              type: string
+              enum: [HEALTHY, DEGRADED, UNHEALTHY, BLOCKED]
+            errorCategory:
+              type: string
+              nullable: true
+              enum:
+                - AUTHENTICATION
+                - CONFIGURATION
+                - REJECTED
+                - UNAVAILABLE
+                - THROTTLED
+                - INDETERMINATE
+                - BLOCKED
+            missingPrerequisites:
+              type: array
+              items:
+                type: string
+            verificationMessage:
+              type: string

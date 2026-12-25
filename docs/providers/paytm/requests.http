@@ -1,0 +1,59 @@
+# FreeGateway.in — Redacted Paytm Provider & PayIN Test Collection (REST Client)
+# Replace placeholder values locally only; never commit real tokens or credentials.
+
+@baseUrl = https://freegateway.in
+@userToken = tok_test_redacted_example
+@connectionId = conn_example
+@orderId = order_internal_example
+
+### 1. Health Check
+GET {{baseUrl}}/api/health
+
+### 2. Readiness Check
+GET {{baseUrl}}/api/ready
+
+### 3. Public PayIN — Create Order (frozen form-urlencoded contract)
+POST {{baseUrl}}/api/create-order
+Content-Type: application/x-www-form-urlencoded
+
+customer_mobile=9876543210&user_token={{userToken}}&amount=199.00&order_id=ORDER-2026-001&redirect_url=https%3A%2F%2Fmerchant.example%2Freturn&remark1=inv-001&remark2=web
+
+### 4. Public PayIN — Check Order Status (frozen form-urlencoded contract)
+POST {{baseUrl}}/api/check-order-status
+Content-Type: application/x-www-form-urlencoded
+
+user_token={{userToken}}&order_id=ORDER-2026-001
+
+### 5. List Provider Catalog (requires authenticated merchant session cookie)
+GET {{baseUrl}}/api/v1/providers/catalog
+
+### 6. List Masked Provider Connections
+GET {{baseUrl}}/api/v1/providers/connections
+
+### 7. Register Authorized Paytm Connection (returns AWAITING_AUTHORIZATION / BLOCKED)
+POST {{baseUrl}}/api/v1/providers/connections
+Content-Type: application/json
+
+{
+  "environment": "SANDBOX",
+  "providerCode": "paytm",
+  "merchantEntityRef": "primary",
+  "displayLabel": "Example Paytm Merchant",
+  "config": {
+    "merchantId": "MERCH_REDACTED_9876",
+    "integrationMode": "OFFICIAL_API"
+  },
+  "credentials": {}
+}
+
+### 8. Check Connection Health
+POST {{baseUrl}}/api/v1/providers/connections/{{connectionId}}/health
+
+### 9. List Reconciliation Issues
+GET {{baseUrl}}/api/v1/reconciliation/issues
+
+### 10. Force Order Status Refresh
+POST {{baseUrl}}/api/v1/orders/{{orderId}}/refresh-status
+
+### 11. Disconnect & Revoke Connection Credentials
+DELETE {{baseUrl}}/api/v1/providers/connections/{{connectionId}}
